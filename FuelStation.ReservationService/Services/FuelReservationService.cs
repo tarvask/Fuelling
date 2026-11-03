@@ -26,7 +26,7 @@ public class FuelReservationService : FuelReservation.FuelReservationBase
         {
             _ = _kafka.SendFuellingStartedEvent(request.StationId, result.SessionId!, request.PumpId,
                 request.FuelType.ToString(), result.ReservedLitres);
-            Metrics.FuelStationMetrics.FuellingStarted.Inc();
+            Metrics.FuelStationMetrics.FuellingStarted.WithLabels(request.StationId).Inc();
         }
         else
         {
@@ -55,7 +55,7 @@ public class FuelReservationService : FuelReservation.FuelReservationBase
         {
             _ = _kafka.SendFuellingCompletedEvent(request.StationId, request.SessionId, request.FuelType.ToString(),
                 request.ActualLitres);
-            Metrics.FuelStationMetrics.FuellingCompleted.Inc();
+            Metrics.FuelStationMetrics.FuellingCompleted.WithLabels(request.StationId).Inc();
         }
         else
         {
@@ -80,7 +80,7 @@ public class FuelReservationService : FuelReservation.FuelReservationBase
 
         if (result.Success)
         {
-            Metrics.FuelStationMetrics.DeliveryStarted.Inc();
+            Metrics.FuelStationMetrics.DeliveryStarted.WithLabels(request.StationId).Inc();
         }
         else
         {

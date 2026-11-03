@@ -124,7 +124,7 @@ public class DeliveryOrchestrator : BackgroundService
             sessionEntity.FinishedAt = DateTime.UtcNow;
             await db.SaveChangesAsync();
             await _kafka.SendDeliveryEvent(stationId, sessionId, $"{DeliverySessionStatus.Completed}");
-            FuelStationMetrics.DeliveryCompleted.Inc();
+            FuelStationMetrics.DeliveryCompleted.WithLabels(stationId).Inc();
             var duration = (sessionEntity.FinishedAt.Value - sessionEntity.StartedAt).TotalSeconds;
             FuelStationMetrics.DeliveryDuration.Observe(duration);
         }

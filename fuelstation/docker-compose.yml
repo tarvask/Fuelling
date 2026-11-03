@@ -87,6 +87,24 @@ services:
       - prometheus_data:/prometheus
     depends_on:
       - reservation-service
+      
+  grafana:
+    image: grafana/grafana:latest
+    container_name: fuelstation-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_PLUGINS_PREINSTALL_DISABLED=true
+      - GF_ANALYTICS_CHECK_FOR_UPDATES=false
+      - GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false
+    volumes:
+      - grafana_data:/var/lib/grafana  
+      - ./config/grafana:/etc/grafana/provisioning
+    depends_on:
+      - prometheus
         
   reservation-service:
     platform: linux/amd64
@@ -206,6 +224,7 @@ volumes:
   postgres_data:
   redis_data:
   prometheus_data:
+  grafana_data:
     
 networks:
   default:

@@ -6,28 +6,28 @@ namespace FuelStation.ReservationService.Metrics;
 public static class FuelStationMetrics
 {
     public static readonly Counter FuellingStarted = Prometheus.Metrics
-        .CreateCounter("fuelstation_fuelling_started_total", "Total number of fuelling sessions started.");
+        .CreateCounter("fuelstation_fuelling_started_total", "Total number of fuelling sessions started.",
+            labelNames: "station_id");
 
     public static readonly Counter FuellingCompleted = Prometheus.Metrics
-        .CreateCounter("fuelstation_fuelling_completed_total", "Total number of fuelling sessions completed.");
+        .CreateCounter("fuelstation_fuelling_completed_total", "Total number of fuelling sessions completed.",
+            labelNames: "station_id");
 
     public static readonly Counter DeliveryStarted = Prometheus.Metrics
-        .CreateCounter("fuelstation_delivery_started_total", "Total number of delivery sessions started.");
+        .CreateCounter("fuelstation_delivery_started_total", "Total number of delivery sessions started.",
+            labelNames: "station_id");
 
     public static readonly Counter DeliveryCompleted = Prometheus.Metrics
-        .CreateCounter("fuelstation_delivery_completed_total", "Total number of delivery sessions completed.");
+        .CreateCounter("fuelstation_delivery_completed_total", "Total number of delivery sessions completed.",
+            labelNames: "station_id");
 
     public static readonly Counter Errors = Prometheus.Metrics
-        .CreateCounter("fuelstation_errors_total", "Total number of business errors.", new CounterConfiguration
-        {
-            LabelNames = new[] { "station_id", "operation", "reason" }
-        });
-    
-    public static readonly Gauge TankVolume = Prometheus.Metrics
-        .CreateGauge("fuelstation_tank_volume_litres", "Current fuel volume in a tank.", new GaugeConfiguration
-        {
-            LabelNames = new[] { "station_id", "tank_id", "fuel_type" }
-        });
+        .CreateCounter("fuelstation_errors_total", "Total number of business errors.",
+            labelNames: new[] {"station_id", "operation", "reason" });
+
+public static readonly Gauge TankVolume = Prometheus.Metrics
+        .CreateGauge("fuelstation_tank_volume_litres", "Current fuel volume in a tank.",
+            labelNames: new[] { "station_id", "tank_id", "fuel_type" });
     
     public static readonly Histogram FuellingDuration = Prometheus.Metrics
         .CreateHistogram("fuelstation_fuelling_duration_seconds",
