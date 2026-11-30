@@ -17,11 +17,15 @@ public class KafkaConsumerService : BackgroundService
     private static readonly TextMapPropagator Propagator = Propagators.DefaultTextMapPropagator;
     private readonly string _bootstrapServers;
     private readonly PaymentProcessingService _paymentService;
+    private readonly DlqProducerService _dlqProducer;
 
-    public KafkaConsumerService(KafkaConfigurationProvider kafkaConfigProvider, PaymentProcessingService paymentService)
+    public KafkaConsumerService(KafkaConfigurationProvider kafkaConfigProvider,
+        PaymentProcessingService paymentService,
+        DlqProducerService dlqProducer)
     {
         _bootstrapServers = kafkaConfigProvider.BootstrapServers;
         _paymentService = paymentService;
+        _dlqProducer = dlqProducer;
         Console.WriteLine($"[KafkaConsumerService] Kafka bootstrap servers: {_bootstrapServers}");
     }
 
@@ -40,14 +44,14 @@ public class KafkaConsumerService : BackgroundService
         {
             KafkaTopics.FuellingCompleted,
         });
-        
+
         return Task.Run(async () =>
         {
             while (!stoppingToken.IsCancellationRequested)
             {
                 try
                 {
-                    Consume(consumer, stoppingToken);
+                    await ConsumeAsync(consumer, stoppingToken);
                 }
                 catch (OperationCanceledException)
                 {
@@ -65,7 +69,7 @@ public class KafkaConsumerService : BackgroundService
         }, stoppingToken);
     }
 
-    private void Consume(IConsumer<string, string> consumer, CancellationToken stoppingToken)
+    private async Task ConsumeAsync(IConsumer<string, string> consumer, CancellationToken stoppingToken)
     {
         var cr = consumer.Consume(stoppingToken);
 
@@ -79,15 +83,7 @@ public class KafkaConsumerService : BackgroundService
             });
 
         Baggage.Current = parentContext.Baggage;
-
-        var fuelEvent = JsonSerializer.Deserialize<FuelingCompletedEvent>(cr.Message.Value);
-        if (fuelEvent == null || string.IsNullOrEmpty(fuelEvent.StationId) || string.IsNullOrEmpty(fuelEvent.SessionId))
-        {
-            Console.WriteLine($">>> ERROR: invalid message payload: {cr.Message.Value}");
-            consumer.Commit(cr);   // commit to avoid getting stuck at broken message
-            return;
-        }
-
+        
         using var activity = ActivitySource.StartActivity(
             OpenTelemetryConstants.PaymentServiceActivity,
             ActivityKind.Consumer,
@@ -95,19 +91,81 @@ public class KafkaConsumerService : BackgroundService
         
         if (activity != null)
         {
-            // Add baggage items as span tags for easier filtering in Jaeger
+            // add baggage items as span tags for easier filtering in Jaeger
             foreach (var item in Baggage.Current)
             {
                 activity.SetTag($"{OpenTelemetryConstants.BaggageKeys.BaggagePrefix}{item.Key}", item.Value);
             }
-            
+        }
+        
+        // deserialize — straight to DLQ on failure
+        FuelingCompletedEvent? fuelEvent;
+        try
+        {
+            fuelEvent = JsonSerializer.Deserialize<FuelingCompletedEvent>(cr.Message.Value);
+            if (fuelEvent == null
+                || string.IsNullOrEmpty(fuelEvent.StationId)
+                || string.IsNullOrEmpty(fuelEvent.SessionId))
+            {
+                throw new JsonException("Message payload missing required fields");
+            }
+        }
+        catch (Exception ex)
+        {
+            await SendToDlqAndCommitAsync(cr, consumer, ex, retryCount: 0, activity, "deserialization_failed", stoppingToken);
+            return;
+        }
+
+        if (activity != null)
+        {
+            // business tags only after successful deserialize
             activity.SetTag(OpenTelemetryConstants.SpanKeys.SessionId, fuelEvent.SessionId);
             activity.SetTag(OpenTelemetryConstants.SpanKeys.StationId, fuelEvent.StationId);
             activity.SetTag(OpenTelemetryConstants.SpanKeys.FuelType, fuelEvent.FuelType);
             activity.SetTag(OpenTelemetryConstants.SpanKeys.FuelLitres, fuelEvent.Litres);
         }
+        
+        const int maxRetries = 3;
+        Exception? lastException = await RetryHelper.ExecuteWithRetryAsync(_ =>
+        {
+            _paymentService.ProcessPayment(fuelEvent);
+            consumer.Commit(cr);
+            return Task.CompletedTask;
+        }, maxRetries, stoppingToken);
 
-        _paymentService.ProcessPayment(fuelEvent);
+        // all retries exhausted → DLQ
+        if (lastException != null)
+        {
+            await SendToDlqAndCommitAsync(cr, consumer, lastException, maxRetries, activity, "processing_failed",
+                stoppingToken);
+        }
+    }
+    
+    private async Task SendToDlqAndCommitAsync(
+        ConsumeResult<string, string> cr,
+        IConsumer<string, string> consumer,
+        Exception exception,
+        int retryCount,
+        Activity? activity,
+        string reason,
+        CancellationToken stoppingToken)
+    {
+        activity?.SetTag("dlq.sent", true);
+        activity?.SetTag("dlq.reason", reason);
+        activity?.SetTag("dlq.retry_count", retryCount);
+        activity?.SetStatus(ActivityStatusCode.Error, exception.Message);
+
+        Console.WriteLine($"[DLQ] reason={reason}, retries={retryCount}, error={exception.Message}");
+
+        await _dlqProducer.SendToDlqAsync(
+            KafkaTopics.FuelingCompletedDlq,
+            cr.Message.Key,
+            cr.Message.Value,
+            cr.Message.Headers,
+            exception,
+            retryCount,
+            stoppingToken);
+
         consumer.Commit(cr);
     }
 }

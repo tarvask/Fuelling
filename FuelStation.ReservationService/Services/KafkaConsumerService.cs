@@ -29,6 +29,7 @@ public class KafkaConsumerService : BackgroundService
         {
             KafkaTopics.FuellingStarted,
             KafkaTopics.FuellingCompleted,
+            KafkaTopics.FuelingCompletedDlq,
             KafkaTopics.DeliveryEvents,
         });
 

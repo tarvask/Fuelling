@@ -36,7 +36,8 @@ Console.CancelKeyPress += (_, e) =>
 };
 
 var paymentProcessingService = new PaymentProcessingService(prices);
-var kafkaConsumerService = new KafkaConsumerService(kafkaConfigProvider, paymentProcessingService);
+using var dlqProducer = new DlqProducerService(kafkaConfigProvider);
+var kafkaConsumerService = new KafkaConsumerService(kafkaConfigProvider, paymentProcessingService, dlqProducer);
 
 try
 {

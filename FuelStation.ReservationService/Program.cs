@@ -102,6 +102,7 @@ using (var adminClient = new AdminClientBuilder(adminConfig).Build())
     {
         KafkaTopics.FuellingStarted,
         KafkaTopics.FuellingCompleted,
+        KafkaTopics.FuelingCompletedDlq,
         KafkaTopics.DeliveryEvents
     };
     var metadata = adminClient.GetMetadata(TimeSpan.FromSeconds(10));

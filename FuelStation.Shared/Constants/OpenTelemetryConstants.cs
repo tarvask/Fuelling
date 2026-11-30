@@ -5,6 +5,7 @@ public static class OpenTelemetryConstants
     public const string PaymentService = "PaymentService";
     public const string PaymentServiceSource = "PaymentService.Kafka";
     public const string PaymentServiceActivity = "ProcessFuelingCompleted";
+    public const string PaymentServiceDlqProducerActivity = "SendToDlq";
 
     public const string Simulator = "Simulator";
 
