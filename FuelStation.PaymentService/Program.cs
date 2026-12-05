@@ -1,7 +1,11 @@
-﻿using FuelStation.PaymentService.Infrastructure;
+﻿using Confluent.Kafka;
+using FuelStation.PaymentService.Infrastructure;
 using FuelStation.PaymentService.Services;
 using FuelStation.Shared.Constants;
+using FuelStation.Shared.Infrastructure;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using OpenTelemetry;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
@@ -36,8 +40,19 @@ Console.CancelKeyPress += (_, e) =>
 };
 
 var paymentProcessingService = new PaymentProcessingService(prices);
-using var dlqProducer = new DlqProducerService(kafkaConfigProvider);
-var kafkaConsumerService = new KafkaConsumerService(kafkaConfigProvider, paymentProcessingService, dlqProducer);
+var kafkaProducer = new ProducerBuilder<string, string>(new ProducerConfig
+{
+    BootstrapServers = kafkaConfigProvider.BootstrapServers
+}).Build();
+var dlqProducer = new DlqProducerService(kafkaProducer);
+var messageProcessor = new PaymentMessageProcessor(paymentProcessingService, dlqProducer);
+var kafkaConsumerService = new KafkaConsumerService(kafkaConfigProvider, messageProcessor);
+
+using var loggerFactory = LoggerFactory.Create(b => b.AddSimpleConsole());
+var logger = loggerFactory.CreateLogger("KafkaTopicInitializer");
+await KafkaTopicInitializer.EnsureTopicsCreatedAsync(kafkaConfigProvider.BootstrapServers,
+    PaymentServiceTopics.Specs(),
+    logger);
 
 try
 {
@@ -51,5 +66,12 @@ catch (OperationCanceledException)
 }
 finally
 {
-    await kafkaConsumerService.StopAsync(CancellationToken.None);
+    try
+    {
+        await kafkaConsumerService.StopAsync(CancellationToken.None);
+    }
+    finally
+    {
+        dlqProducer.Dispose();
+    }
 }

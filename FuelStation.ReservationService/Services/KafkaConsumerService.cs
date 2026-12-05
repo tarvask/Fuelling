@@ -29,24 +29,46 @@ public class KafkaConsumerService : BackgroundService
         {
             KafkaTopics.FuellingStarted,
             KafkaTopics.FuellingCompleted,
-            KafkaTopics.FuelingCompletedDlq,
             KafkaTopics.DeliveryEvents,
         });
 
-        return Task.Run(() =>
+        return Task.Run(async () =>
         {
-            while (!stoppingToken.IsCancellationRequested)
+            try
             {
-                try
+                while (!stoppingToken.IsCancellationRequested)
                 {
-                    var cr = consumer.Consume(stoppingToken);
-                    var payload = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(cr.Message.Value);
-                    var stationId = payload != null && payload.TryGetValue(KafkaMessageKeys.StationId, out var sid) ? sid.GetString() : "?";
-                    Console.WriteLine($"[Kafka] Station {stationId} | {cr.Topic}: {cr.Message.Value}");
+                    try
+                    {
+                        var cr = consumer.Consume(stoppingToken);
+                        var payload = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(cr.Message.Value);
+                        var stationId = payload != null && payload.TryGetValue(KafkaMessageKeys.StationId, out var sid)
+                            ? sid.GetString()
+                            : "?";
+                        Console.WriteLine($"[Kafka] Station {stationId} | {cr.Topic}: {cr.Message.Value}");
+                    }
+                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                    {
+                        // normal termination
+                        break;
+                    }
+                    catch (ConsumeException ex)
+                    {
+                        // transient: topic not yet created, broker unavailable, rebalance in progress
+                        Console.WriteLine($"[KafkaConsumerService] Consume failed: {ex.Error.Reason}");
+                        await Task.Delay(1000, stoppingToken);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[KafkaConsumerService] Unexpected error: {ex.Message}");
+                        await Task.Delay(1000, stoppingToken);
+                    }
                 }
-                catch (OperationCanceledException) { break; }
             }
-            consumer.Close();
-        }, stoppingToken);
+            finally
+            {
+                consumer.Close();   
+            }
+        });
     }
 }

@@ -5,8 +5,10 @@ using FuelStation.ReservationService.Services;
 using FuelStation.ReservationService.Models;
 using FuelStation.ReservationService.Persistence;
 using FuelStation.Shared.Constants;
+using FuelStation.Shared.Infrastructure;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using OpenTelemetry;
 using OpenTelemetry.Context.Propagation;
@@ -95,24 +97,9 @@ var app = builder.Build();
 
 // create Kafka topics before launching web host
 var kafkaConfigProvider = app.Services.GetRequiredService<KafkaConfigurationProvider>();
-var adminConfig = new AdminClientConfig { BootstrapServers = kafkaConfigProvider.BootstrapServers };
-using (var adminClient = new AdminClientBuilder(adminConfig).Build())
-{
-    var topics = new[]
-    {
-        KafkaTopics.FuellingStarted,
-        KafkaTopics.FuellingCompleted,
-        KafkaTopics.FuelingCompletedDlq,
-        KafkaTopics.DeliveryEvents
-    };
-    var metadata = adminClient.GetMetadata(TimeSpan.FromSeconds(10));
-    var existing = metadata.Topics.Select(t => t.Topic).ToHashSet();
-    var toCreate = topics.Where(t => existing.Contains(t) == false)
-        .Select(t => new TopicSpecification { Name = t, NumPartitions = 1, ReplicationFactor = 1 })
-        .ToList();
-    if (toCreate.Any())
-        await adminClient.CreateTopicsAsync(toCreate);
-}
+await KafkaTopicInitializer.EnsureTopicsCreatedAsync(kafkaConfigProvider.BootstrapServers,
+    ReservationServiceTopics.Specs(),
+    app.Logger);
 
 // collects HTTP metrics for each request
 app.UseHttpMetrics();
