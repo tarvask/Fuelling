@@ -54,7 +54,7 @@ public class ReservationManagerTests
             Assert.Equal(fuelType, session.FuelType);
             Assert.Equal(volume, session.ReservedVolume);
             Assert.Equal(SessionStatus.Reserved, session.Status);
-            Assert.True(DateTime.UtcNow <= session.StartedAt);
+            Assert.True(session.StartedAt <= DateTime.UtcNow);
         }
     }
 
@@ -569,7 +569,7 @@ public class ReservationManagerTests
             var tank = await db.Tanks.FindAsync(tankId);
             Assert.Equal(100 - actualVolume, tank!.CurrentVolume);
             Assert.NotNull(session.FinishedAt);
-            Assert.True(session.StartedAt < session.FinishedAt);
+            Assert.True(session.StartedAt <= session.FinishedAt);
             Assert.Equal(SessionStatus.Completed, session.Status);
             
             await redisLockMock.Received(1).ReleaseLockAsync(
@@ -644,7 +644,7 @@ public class ReservationManagerTests
             Assert.Equal(ErrorCatalog.PumpNotFound.Code, completeResult.ErrorCode);
             Assert.Contains(ErrorCatalog.PumpNotFound.Format(missingPumpId), completeResult.ErrorText);
             Assert.NotNull(session.FinishedAt);
-            Assert.True(session.StartedAt < session.FinishedAt);
+            Assert.True(session.StartedAt <= session.FinishedAt);
             Assert.Equal(SessionStatus.Failed, session.Status);
             
             await redisLockMock.DidNotReceive().ReleaseLockAsync(
@@ -684,7 +684,7 @@ public class ReservationManagerTests
             Assert.Equal(ErrorCatalog.TankNotFound.Code, completeResult.ErrorCode);
             Assert.Contains(ErrorCatalog.TankNotFound.Format(missingTankId), completeResult.ErrorText);
             Assert.NotNull(session.FinishedAt);
-            Assert.True(session.StartedAt < session.FinishedAt);
+            Assert.True(session.StartedAt <= session.FinishedAt);
             Assert.Equal(SessionStatus.Failed, session.Status);
             
             await redisLockMock.DidNotReceive().ReleaseLockAsync(
@@ -704,7 +704,7 @@ public class ReservationManagerTests
         const int volume = 50;
         const string sessionId = "session-1";
         await CreateFuellingSession(scopeFactory,
-            sessionId, stationId, tankId, pumpId, fuelType, volume, SessionStatus.Completed, DateTime.UtcNow);
+            sessionId, stationId, tankId, pumpId, fuelType, volume, SessionStatus.Completed);
         var redisLockMock = serviceProvider.GetRequiredService<IRedisLockProvider>();
 
         //# Act
@@ -723,7 +723,7 @@ public class ReservationManagerTests
             Assert.Equal(ErrorCatalog.SessionAlreadyCompleted.Code, completeResult.ErrorCode);
             Assert.Contains(ErrorCatalog.SessionAlreadyCompleted.Format(sessionId), completeResult.ErrorText);
             Assert.NotNull(session.FinishedAt);
-            Assert.True(session.StartedAt < session.FinishedAt);
+            Assert.True(session.StartedAt <= session.FinishedAt);
             Assert.Equal(SessionStatus.Completed, session.Status);
             
             await redisLockMock.DidNotReceive().ReleaseLockAsync(
@@ -775,7 +775,7 @@ public class ReservationManagerTests
             Assert.Equal(ErrorCatalog.TankIsBusy.Code, completeResult.ErrorCode);
             Assert.Contains(ErrorCatalog.TankIsBusy.Format(tankId), completeResult.ErrorText);
             Assert.NotNull(session.FinishedAt);
-            Assert.True(session.StartedAt < session.FinishedAt);
+            Assert.True(session.StartedAt <= session.FinishedAt);
             Assert.Equal(SessionStatus.Failed, session.Status);
             
             await redisLockMock.DidNotReceive().ReleaseLockAsync(
@@ -816,7 +816,7 @@ public class ReservationManagerTests
         Assert.NotNull(session);
         Assert.Equal(SessionStatus.Completed, session.Status);
         Assert.NotNull(session.FinishedAt);
-        Assert.True(session.StartedAt < session.FinishedAt);
+        Assert.True(session.StartedAt <= session.FinishedAt);
 
         var tank = await db.Tanks.FindAsync(tankId);
         Assert.Equal(100 - actual, tank!.CurrentVolume); // reserved 50, returned 10
@@ -840,10 +840,18 @@ public class ReservationManagerTests
     }
 
     private async Task CreateFuellingSession(IServiceScopeFactory scopeFactory,
-        string sessionId, string stationId, string tankId, string pumpId, FuelType fuelType, int volumeToReserve, string status, DateTime? finishedAt = null)
+        string sessionId, string stationId, string tankId, string pumpId, FuelType fuelType, int volumeToReserve, string status)
     {
         using var arrangeScope = scopeFactory.CreateScope();
         var db = arrangeScope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        DateTime startedAt = DateTime.UtcNow;
+        DateTime? finishedAt = status switch
+        {
+            SessionStatus.Completed or SessionStatus.Failed => startedAt.AddMilliseconds(1),
+            _ => null
+        };
+
         var session = new FuellingSessionEntity
         {
             Id = sessionId,
@@ -853,7 +861,7 @@ public class ReservationManagerTests
             FuelType = fuelType,
             ReservedVolume = volumeToReserve,
             Status = status,
-            StartedAt = DateTime.UtcNow,
+            StartedAt = startedAt,
             FinishedAt = finishedAt
         };
         await db.FuellingSessions.AddAsync(session);

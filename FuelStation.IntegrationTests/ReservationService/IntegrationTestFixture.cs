@@ -1,15 +1,19 @@
+using FuelStation.IntegrationTests.Shared;
 using FuelStation.ReservationService.Persistence;
+using FuelStation.ReservationService.Services;
+using FuelStation.Shared.Infrastructure;
+using Grpc.Net.Client;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Grpc.Net.Client;
-using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Testcontainers.Kafka;
 using Testcontainers.PostgreSql;
 using Testcontainers.Redis;
 
-namespace FuelStation.IntegrationTests;
+namespace FuelStation.IntegrationTests.ReservationService;
 
 public class IntegrationTestFixture : IAsyncLifetime
 {
@@ -29,16 +33,18 @@ public class IntegrationTestFixture : IAsyncLifetime
     {
         // launch containers
         _postgresContainer = new PostgreSqlBuilder()
+            .WithImage(ContainerImages.Postgres)
             .WithDatabase("fuelstation_test")
             .WithUsername("fuelapp")
             .WithPassword("fuelapp_secret")
             .Build();
 
         _redisContainer = new RedisBuilder()
+            .WithImage(ContainerImages.Redis)
             .Build();
 
         _kafkaContainer = new KafkaBuilder()
-            .WithImage("confluentinc/cp-kafka:7.6.0")
+            .WithImage(ContainerImages.Kafka)
             .Build();
 
         await Task.WhenAll(
@@ -48,6 +54,11 @@ public class IntegrationTestFixture : IAsyncLifetime
         );
 
         KafkaBootstrapServers = _kafkaContainer.GetBootstrapAddress();
+        
+        await KafkaTopicInitializer.EnsureTopicsCreatedAsync(
+            KafkaBootstrapServers,
+            ReservationServiceTopics.Specs(),
+            NullLogger.Instance);
 
         // create fabric with overriden configuration
         Factory = new WebApplicationFactory<Program>()

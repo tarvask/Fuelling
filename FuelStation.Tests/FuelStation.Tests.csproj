@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\FuelStation.ReservationService\FuelStation.ReservationService.csproj" />
+    <ProjectReference Include="..\FuelStation.PaymentService\FuelStation.PaymentService.csproj" />
   </ItemGroup>
 
 </Project>

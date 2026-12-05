@@ -1,9 +1,9 @@
-using Grpc.Net.Client;
 using Fuel;
 using FuelStation.ReservationService.Persistence;
 using FuelStation.ReservationService.Persistence.Entities;
+using Grpc.Net.Client;
 
-namespace FuelStation.IntegrationTests;
+namespace FuelStation.IntegrationTests.ReservationService;
 
 public abstract class IntegrationTestBase : IClassFixture<IntegrationTestFixture>
 {
@@ -11,7 +11,7 @@ public abstract class IntegrationTestBase : IClassFixture<IntegrationTestFixture
     protected GrpcChannel Channel { get; }
     protected FuelReservation.FuelReservationClient Client { get; }
 
-    public IntegrationTestBase(IntegrationTestFixture fixture)
+    protected IntegrationTestBase(IntegrationTestFixture fixture)
     {
         Fixture = fixture;
         Channel = fixture.CreateGrpcChannel();

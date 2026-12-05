@@ -82,6 +82,7 @@ public class DeliveryOrchestratorTests
             var db = assertScope.ServiceProvider.GetRequiredService<AppDbContext>();
             var session = await db.DeliverySessions.FindAsync(startResult.SessionId!);
             var tank = await db.Tanks.FindAsync(tankId);
+            Assert.NotNull(session);
             Assert.Equal(100 + (int)compartments[0].Litres, tank!.CurrentVolume);
             Assert.NotNull(session.FinishedAt);
             Assert.True(session.StartedAt <= session.FinishedAt);

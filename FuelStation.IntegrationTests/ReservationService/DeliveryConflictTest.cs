@@ -6,7 +6,7 @@ using FuelStation.ReservationService.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace FuelStation.IntegrationTests;
+namespace FuelStation.IntegrationTests.ReservationService;
 
 public class DeliveryConflictTest : IntegrationTestBase
 {

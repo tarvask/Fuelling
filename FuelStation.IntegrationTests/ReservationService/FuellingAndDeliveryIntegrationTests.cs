@@ -7,7 +7,7 @@ using FuelStation.Shared.Constants;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace FuelStation.IntegrationTests;
+namespace FuelStation.IntegrationTests.ReservationService;
 
 public class FuellingAndDeliveryIntegrationTests : IntegrationTestBase
 {
