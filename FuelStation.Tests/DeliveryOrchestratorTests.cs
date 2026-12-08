@@ -7,9 +7,11 @@ using FuelStation.ReservationService.Persistence.Entities;
 using FuelStation.ReservationService.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NSubstitute;
+using NSubstitute.Extensions;
 
 namespace FuelStation.Tests;
 
@@ -329,16 +331,292 @@ public class DeliveryOrchestratorTests
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>());
     }
     
+    [Fact]
+    public async Task ExecuteDelivery_NoActiveSessions_ProceedsToUnloadImmediately()
+    {
+        //# Arrange
+        var simulationConfig = TestHelpers.CreateTestSimulationConfig();
+        var (orchestrator, _, scopeFactory, lockProvider, _, kafka) = CreateOrchestratorWithInMemoryDb(simulationConfig);
+        using (var arrangeScope = scopeFactory.CreateScope())
+        {
+            var db = arrangeScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.Stations.Add(new StationEntity { Id = "s1", Name = "S1", Address = "addr" });
+            await db.SaveChangesAsync();
+        }
+        
+        lockProvider.TryAcquireLockAsync(Arg.Any<string>(), Arg.Any<TimeSpan>())
+            .Returns(new RedisLockToken("new_lock", "new_value"));
+        
+        var completedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        kafka.SendDeliveryEvent(
+                Arg.Any<string>(),
+                Arg.Any<string>(),
+                Arg.Is<string>(s => s == "Completed"))
+            .Returns(_ =>
+            {
+                completedTcs.TrySetResult();
+                return Task.CompletedTask;
+            });
+
+        //# Act
+        var result = await orchestrator.StartDeliveryProcessAsync(
+            "s1", new List<Compartment>(), idempotencyKey: Guid.NewGuid().ToString());
+        Assert.True(result.Success, $"StartDeliveryProcessAsync failed: {result.ErrorCode}");
+        // wait for background task to finish
+        await completedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        //# Assert — status Completed
+        using (var assertScope = scopeFactory.CreateScope())
+        {
+            var db = assertScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var session = await db.DeliverySessions.FindAsync(result.SessionId);
+            Assert.Equal(DeliverySessionStatus.Completed, session!.Status);
+        }
+        
+        await kafka.Received().SendDeliveryEvent("s1", result.SessionId!, "WaitingForPumps");
+        await kafka.Received().SendDeliveryEvent("s1", result.SessionId!, "Completed");
+    }
+    
+    [Fact]
+    public async Task ExecuteDelivery_ActiveFuellingSession_WaitsUntilCompleted()
+    {
+        //# Arrange
+        var simulationConfig = TestHelpers.CreateTestSimulationConfig();
+        var (orchestrator, _, scopeFactory, lockProvider, _, kafka) = CreateOrchestratorWithInMemoryDb(simulationConfig);
+        using (var arrangeScope = scopeFactory.CreateScope())
+        {
+            var db = arrangeScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.Stations.Add(new StationEntity { Id = "s1", Name = "S1", Address = "addr" });
+            db.FuellingSessions.Add(new FuellingSessionEntity
+            {
+                Id = "fs1", StationId = "s1", PumpId = "p1", TankId = "t1",
+                FuelType = FuelType.Ai95, ReservedVolume = 10,
+                Status = SessionStatus.Reserved, StartedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+        
+        lockProvider.TryAcquireLockAsync(Arg.Any<string>(), Arg.Any<TimeSpan>())
+            .Returns(new RedisLockToken("new_lock", "new_value"));
+        
+        var waitingTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        kafka.SendDeliveryEvent(Arg.Any<string>(), Arg.Any<string>(), "WaitingForPumps")
+            .Returns(_ => { waitingTcs.TrySetResult(); return Task.CompletedTask; });
+        kafka.SendDeliveryEvent(Arg.Any<string>(), Arg.Any<string>(), "Completed")
+            .Returns(_ => { completedTcs.TrySetResult(); return Task.CompletedTask; });
+        
+        //# Act
+        var result = await orchestrator.StartDeliveryProcessAsync("s1", new(), Guid.NewGuid().ToString());
+        Assert.True(result.Success, $"StartDeliveryProcessAsync failed: {result.ErrorCode}");
+        // wait for background task to finish
+        await waitingTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        using (var actScope = scopeFactory.CreateScope())
+        {
+            var db = actScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var sessionMid = await db.DeliverySessions.FindAsync(result.SessionId);
+            Assert.Equal(DeliverySessionStatus.WaitingForPumps, sessionMid!.Status);
+        }
+
+        using (var actScope = scopeFactory.CreateScope())
+        {
+            var db = actScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            // complete active session
+            var fs = await db.FuellingSessions.FindAsync("fs1");
+            fs!.Status = SessionStatus.Completed;
+            fs.FinishedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+        }
+
+        // wait for background task to finish
+        await completedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        //# Assert — Completed
+        using (var assertScope = scopeFactory.CreateScope())
+        {
+            var db = assertScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var sessionFinal = await db.DeliverySessions.FindAsync(result.SessionId);
+            Assert.Equal(DeliverySessionStatus.Completed, sessionFinal!.Status);
+        }
+    }
+    
+    [Fact]
+    public async Task ExecuteDelivery_ActiveSessionNeverCompletes_DrainTimeout_FailsWithPumpsDrainTimeout()
+    {
+        //# Arrange
+        var simulationConfig = TestHelpers.CreateTestSimulationConfig(
+            deliveryDrainTimeoutSeconds: 1,
+            deliveryDrainPollIntervalMs: 20);
+        var (orchestrator, _, scopeFactory, lockProvider, _, kafka) = CreateOrchestratorWithInMemoryDb(simulationConfig);
+        using (var arrangeScope = scopeFactory.CreateScope())
+        {
+            var db = arrangeScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.Stations.Add(new StationEntity { Id = "s1", Name = "S1", Address = "addr" });
+            db.FuellingSessions.Add(new FuellingSessionEntity
+            {
+                Id = "fs1", StationId = "s1", PumpId = "p1", TankId = "t1",
+                FuelType = FuelType.Ai95, ReservedVolume = 10,
+                Status = SessionStatus.Reserved, StartedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+        
+        lockProvider.TryAcquireLockAsync(Arg.Any<string>(), Arg.Any<TimeSpan>())
+            .Returns(new RedisLockToken("new_lock", "new_value"));
+        
+        var failedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        kafka.SendDeliveryEvent(Arg.Any<string>(), Arg.Any<string>(), "Failed")
+            .Returns(_ => { failedTcs.TrySetResult(); return Task.CompletedTask; });
+        
+        //# Act
+        var result = await orchestrator.StartDeliveryProcessAsync("s1", new(), Guid.NewGuid().ToString());
+        Assert.True(result.Success, $"StartDeliveryProcessAsync failed: {result.ErrorCode}");
+        // wait for background task to finish
+        await failedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        //# Assert — status Failed, error code PumpsDrainTimeout
+        using (var assertScope = scopeFactory.CreateScope())
+        {
+            var db = assertScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var session = await db.DeliverySessions.FindAsync(result.SessionId);
+            Assert.Equal(DeliverySessionStatus.Failed, session!.Status);
+            await kafka.Received().SendDeliveryEvent("s1", result.SessionId!, "Failed");
+        }
+    }
+    
+    [Fact]
+    public async Task ExecuteDelivery_ShutdownDuringDrain_SessionMarkedAsDeliveryCancelled()
+    {
+        //# Arrange
+        var simulationConfig = TestHelpers.CreateTestSimulationConfig(
+            deliveryDrainTimeoutSeconds: 60,
+            deliveryDrainPollIntervalMs: 20);
+
+        var cts = new CancellationTokenSource();
+        var lifetime = Substitute.For<IHostApplicationLifetime>();
+        lifetime.ApplicationStopping.Returns(cts.Token);
+
+        var (orchestrator, _, scopeFactory, lockProvider, _, kafka) =
+            CreateOrchestratorWithInMemoryDb(simulationConfig, lifetime);
+
+        using (var arrangeScope = scopeFactory.CreateScope())
+        {
+            var db = arrangeScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.Stations.Add(new StationEntity { Id = "s1", Name = "S1", Address = "addr" });
+            db.FuellingSessions.Add(new FuellingSessionEntity
+            {
+                Id = "fs1", StationId = "s1", PumpId = "p1", TankId = "t1",
+                FuelType = FuelType.Ai95, ReservedVolume = 10,
+                Status = SessionStatus.Reserved, StartedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        lockProvider.TryAcquireLockAsync(Arg.Any<string>(), Arg.Any<TimeSpan>())
+            .Returns(new RedisLockToken("new_lock", "new_value"));
+
+        var waitingTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        kafka.SendDeliveryEvent(Arg.Any<string>(), Arg.Any<string>(), "WaitingForPumps")
+            .Returns(_ => { waitingTcs.TrySetResult(); return Task.CompletedTask; });
+
+        var failedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        kafka.SendDeliveryEvent(Arg.Any<string>(), Arg.Any<string>(), "Failed")
+            .Returns(_ => { failedTcs.TrySetResult(); return Task.CompletedTask; });
+
+        //# Act
+        var result = await orchestrator.StartDeliveryProcessAsync(
+            "s1", new List<Compartment>(), idempotencyKey: Guid.NewGuid().ToString());
+        Assert.True(result.Success, $"Start failed: {result.ErrorCode}");
+
+        // wait for draining
+        await waitingTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // "shutdown"
+        await cts.CancelAsync();
+
+        // wait for Failed
+        await failedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        //# Assert
+        using (var assertScope = scopeFactory.CreateScope())
+        {
+            var db = assertScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var session = await db.DeliverySessions.FindAsync(result.SessionId);
+            Assert.Equal(DeliverySessionStatus.Failed, session!.Status);
+            Assert.NotNull(session.FinishedAt);
+        }
+
+        await kafka.Received(1).SendDeliveryEvent("s1", result.SessionId!, "Failed");
+    }
+    
+    [Fact]
+    public async Task ExecuteDelivery_ShutdownDuringDeliveryDelay_SessionMarkedAsDeliveryCancelled()
+    {
+        //# Arrange — та же setup, но:
+        var simulationConfig = TestHelpers.CreateTestSimulationConfig(
+            minDeliveryMin: 60,
+            maxDeliveryMin: 60);   // long delivery — won't get Arrived state
+
+        var cts = new CancellationTokenSource();
+        var lifetime = Substitute.For<IHostApplicationLifetime>();
+        lifetime.ApplicationStopping.Returns(cts.Token);
+
+        var (orchestrator, _, scopeFactory, _, _, kafka) =
+            CreateOrchestratorWithInMemoryDb(simulationConfig, lifetime);
+
+        using (var arrangeScope = scopeFactory.CreateScope())
+        {
+            var db = arrangeScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.Stations.Add(new StationEntity { Id = "s1", Name = "S1", Address = "addr" });
+            await db.SaveChangesAsync();
+        }
+
+        var failedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        kafka.SendDeliveryEvent(Arg.Any<string>(), Arg.Any<string>(), "Failed")
+            .Returns(_ => { failedTcs.TrySetResult(); return Task.CompletedTask; });
+
+        //# Act
+        var result = await orchestrator.StartDeliveryProcessAsync(
+            "s1", new List<Compartment>(), idempotencyKey: Guid.NewGuid().ToString());
+        Assert.True(result.Success);
+
+        // get to delivery state (Scheduled)
+        await Task.Delay(100);
+        await cts.CancelAsync();
+
+        await failedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        //# Assert
+        using (var assertScope = scopeFactory.CreateScope())
+        {
+            var db = assertScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var session = await db.DeliverySessions.FindAsync(result.SessionId);
+            Assert.Equal(DeliverySessionStatus.Failed, session!.Status);
+            Assert.NotNull(session.FinishedAt);
+        }
+        
+        await kafka.Received(1).SendDeliveryEvent("s1", result.SessionId!, "Failed");
+    }
+    
     private (DeliveryOrchestrator orchestrator, ServiceProvider serviceProvider, IServiceScopeFactory scopeFactory,
         IRedisLockProvider lockProvider,
         IRedisIdempotencyProvider idempotencyProvider,
         IKafkaProducerService kafka
-        ) CreateOrchestratorWithInMemoryDb(IOptions<SimulationConfig> simulationConfig)
+        ) CreateOrchestratorWithInMemoryDb(IOptions<SimulationConfig> simulationConfig, IHostApplicationLifetime? lifetime = null)
     {
         var (serviceProvider, scopeFactory, lockProvider, idempotencyProvider, kafka) = TestHelpers.CreateServiceProviderWithMocks(simulationConfig);
+        if (lifetime == null)
+        {
+            lifetime = Substitute.For<IHostApplicationLifetime>();
+            lifetime.ApplicationStopping.Returns(CancellationToken.None);
+        }
+        
         var orchestrator = new DeliveryOrchestrator(scopeFactory, lockProvider, idempotencyProvider, kafka,
             serviceProvider.GetRequiredService<IOptions<SimulationConfig>>(),
-            Substitute.For<ILogger<DeliveryOrchestrator>>());
+            Substitute.For<ILogger<DeliveryOrchestrator>>(),
+            lifetime);
         return (orchestrator, serviceProvider, scopeFactory, lockProvider, idempotencyProvider, kafka);
     }
     

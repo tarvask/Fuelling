@@ -47,4 +47,7 @@ public class SimulationConfig
     public int FuellingRetryDelayMs { get; init; }
     public int MaxTankFillRetriesCount { get; init; }
     public int TankFillRetryDelayMs { get; init; }
+    
+    public int DeliveryDrainTimeoutSeconds { get; init; } = 300;
+    public int DeliveryDrainPollIntervalMs { get; init; } = 500;
 }

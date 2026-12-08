@@ -39,7 +39,7 @@ public class DeliveryConflictTest : IntegrationTestBase
         const int maxRetryCount = 20;
         DeliverySessionEntity? session1 = null;
 
-        // wait for first delivery to capture the station (status Arrived)
+        // wait for first delivery to capture the station (Arrived or WaitingForPumps — station lock is held in both)
         using (var task1Scope = Fixture.Factory.Services.CreateScope())
         {
             var task1db = task1Scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -48,13 +48,17 @@ public class DeliveryConflictTest : IntegrationTestBase
             {
                 await Task.Delay(300);
                 session1 = await task1db.DeliverySessions.FindAsync(task1Result.SessionId);
+                if (session1 != null)
+                    await task1db.Entry(session1).ReloadAsync();
 
-                if (session1 != null && session1.Status == DeliverySessionStatus.Arrived)
+                if (session1 != null && (session1.Status == DeliverySessionStatus.Arrived || session1.Status == DeliverySessionStatus.WaitingForPumps))
                     break;
             }
 
             Assert.NotNull(session1);
-            Assert.Equal(DeliverySessionStatus.Arrived, session1.Status);
+            Assert.True(session1.Status == DeliverySessionStatus.Arrived
+                        || session1.Status == DeliverySessionStatus.WaitingForPumps,
+                $"Expected Arrived or WaitingForPumps, got {session1.Status}");
         }
         
         var task2Result = await Client.StartDeliveryAsync(new StartDeliveryRequest

@@ -20,5 +20,6 @@ public enum DeliverySessionStatus
     Scheduled = 0,
     Arrived = 1,
     Completed = 2,
-    Failed = 3
+    Failed = 3,
+    WaitingForPumps = 4
 }

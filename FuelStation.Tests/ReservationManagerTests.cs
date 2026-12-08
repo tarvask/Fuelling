@@ -782,6 +782,36 @@ public class ReservationManagerTests
                 Arg.Is<RedisLockToken>(t => t.Key == LockConstants.TankLockKey(tankId)));
         }
     }
+    
+    [Fact]
+    public async Task StartFuelling_StationLockedWithDrainingDelivery_ReturnsStationDrainingForFuelling()
+    {
+        //# Arrange
+        var (manager, serviceProvider, scopeFactory) = CreateManagerWithInMemoryDb();
+        using (var arrangeScope = scopeFactory.CreateScope())
+        {
+            var db = arrangeScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.Stations.Add(new StationEntity { Id = "s1", Name = "S1", Address = "addr" });
+            db.DeliverySessions.Add(new DeliverySessionEntity
+            {
+                Id = "d1", StationId = "s1", Status = DeliverySessionStatus.WaitingForPumps,
+                StartedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+        
+        var lockProvider = serviceProvider.GetRequiredService<IRedisLockProvider>();
+        lockProvider.IsLockedAsync(Arg.Any<string>()).Returns(true);
+
+        //# Act
+        var result = await manager.StartFuellingAsync(
+            "s1", null, FuelType.Ai95, 50, Guid.NewGuid().ToString());
+
+        //# Assert
+        Assert.False(result.Success);
+        Assert.Equal(ErrorCatalog.StationDrainingForFuelling.Code, result.ErrorCode);
+        Assert.Equal(ErrorCatalog.StationDrainingForFuelling.NumericCode, result.ErrorNumericCode);
+    }
 
     #endregion
     

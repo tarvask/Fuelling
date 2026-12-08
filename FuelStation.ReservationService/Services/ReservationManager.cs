@@ -36,12 +36,20 @@ public class ReservationManager
         if (idempotencyResult != null)
             return idempotencyResult;
         
-        if (await _lockProvider.IsLockedAsync(LockConstants.StationLockKey(stationId)))
-            return StartFuellingResult.Fail(stationId, ErrorCatalog.StationClosedForFuelling, fuelType);
-        
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        
+
+        if (await _lockProvider.IsLockedAsync(LockConstants.StationLockKey(stationId)))
+        {
+            var isDraining = await db.DeliverySessions.AnyAsync(d =>
+                d.StationId == stationId &&
+                (d.Status == DeliverySessionStatus.Arrived ||
+                 d.Status == DeliverySessionStatus.WaitingForPumps));
+            return isDraining
+                ? StartFuellingResult.Fail(stationId, ErrorCatalog.StationDrainingForFuelling, fuelType)
+                : StartFuellingResult.Fail(stationId, ErrorCatalog.StationClosedForFuelling, fuelType);
+        }
+
         var (pump, pumpLock) = await SelectAndLockPumpAsync(db, stationId, pumpId, fuelType);
         if (pump == null || pumpLock == null)
             return string.IsNullOrEmpty(pumpId)

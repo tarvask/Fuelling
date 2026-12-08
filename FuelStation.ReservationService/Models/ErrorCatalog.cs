@@ -14,6 +14,10 @@ public static class ErrorCatalog
     public static readonly ErrorInfo StationNotFound = new(
         1003, "StationNotFound",
         "Station not found");
+    
+    public static readonly ErrorInfo StationDrainingForFuelling = new(
+        1004, "StationDrainingForFuelling",
+        "Station is preparing for fuel delivery. Fuelling temporarily unavailable, desired fuel: {0}");
 
     // 2000–2999 Pump
     public static readonly ErrorInfo PumpNotAutoSelected = new(
@@ -57,6 +61,14 @@ public static class ErrorCatalog
     public static readonly ErrorInfo SessionAlreadyCompleted = new(
         4003, "SessionAlreadyCompleted",
         "Fuelling session {0} is already completed");
+    
+    public static readonly ErrorInfo PumpsDrainTimeout = new(
+        4004, "PumpsDrainTimeout",
+        "Station {0} did not drain active fuelling sessions within the timeout");
+    
+    public static readonly ErrorInfo DeliveryCancelled = new(
+        4005, "DeliveryCancelled",
+        "Delivery {0} was cancelled due to service shutdown");
 
     // 5000–5999 Idempotency
     public static readonly ErrorInfo IdempotencyKeyNotProvidedForFuelling = new(

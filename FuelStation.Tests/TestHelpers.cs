@@ -116,7 +116,9 @@ public static class TestHelpers
         int minDeliveryMin = 0, int maxDeliveryMin = 0,
         int minUnloadMin = 0, int maxUnloadMin = 0,
         int speedFactor = 1,
-        int maxTankFillRetries = 2, int tankFillRetryDelayMs = 1)
+        int maxTankFillRetries = 2, int tankFillRetryDelayMs = 1,
+        int deliveryDrainTimeoutSeconds = 5,
+        int deliveryDrainPollIntervalMs = 20)
     {
         var config = new SimulationConfig
         {
@@ -126,7 +128,9 @@ public static class TestHelpers
             MaxUnloadDurationMinutes = maxUnloadMin,
             SpeedFactor = speedFactor,
             MaxTankFillRetriesCount = maxTankFillRetries,
-            TankFillRetryDelayMs = tankFillRetryDelayMs
+            TankFillRetryDelayMs = tankFillRetryDelayMs,
+            DeliveryDrainTimeoutSeconds = deliveryDrainTimeoutSeconds,
+            DeliveryDrainPollIntervalMs = deliveryDrainPollIntervalMs
         };
         return Options.Create(config);
     }

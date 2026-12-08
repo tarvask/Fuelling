@@ -79,7 +79,9 @@ public class IntegrationTestFixture : IAsyncLifetime
                         ["Simulation:MaxUnloadDurationMinutes"] = "1",
                         ["Simulation:SpeedFactor"] = "60",
                         ["Simulation:MaxTankFillRetriesCount"] = "3",
-                        ["Simulation:TankFillRetryDelayMs"] = "10"
+                        ["Simulation:TankFillRetryDelayMs"] = "10",
+                        ["Simulation:DeliveryDrainTimeoutSeconds"] = "10",
+                        ["Simulation:DeliveryDrainPollIntervalMs"] = "50"
                     });
                 });
 
