@@ -48,7 +48,7 @@ public partial class MainViewModel : ViewModelBase
     
     public async Task StartDeliveryAsync(StationViewModel station, TankerConfig tanker)
     {
-        station.Status = DeliveryStatuses.Requested;
+        station.SetStatus(DeliveryStatuses.Requested);
 
         var idempotencyKey = Guid.NewGuid().ToString();
         var request = new StartDeliveryRequest
@@ -69,7 +69,7 @@ public partial class MainViewModel : ViewModelBase
 
         if (startReply == null || startReply.Success == false)
         {
-            station.Status = $"Error: {startReply?.ErrorText ?? DeliveryStatuses.NoServerAnswer}";
+            station.SetStatus($"Error: {startReply?.ErrorText ?? DeliveryStatuses.NoServerAnswer}");
         }
     }
     
@@ -81,14 +81,15 @@ public partial class MainViewModel : ViewModelBase
             
             if (station == null) return;
             
-            station.Status = message.DeliveryStatus switch
+            station.SetStatus(message.DeliveryStatus switch
             {
                 DeliveryStatusType.Scheduled => DeliveryStatuses.Scheduled,
                 DeliveryStatusType.Arrived => DeliveryStatuses.Arrived,
+                DeliveryStatusType.WaitingForPumps => DeliveryStatuses.WaitingForPumps,
                 DeliveryStatusType.Completed => DeliveryStatuses.Completed,
                 DeliveryStatusType.Failed => DeliveryStatuses.Failed,
                 _ => DeliveryStatuses.NoActive
-            };
+            });
         });
     }
 }

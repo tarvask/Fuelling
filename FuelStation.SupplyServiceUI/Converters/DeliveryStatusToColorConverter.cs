@@ -16,6 +16,7 @@ public class DeliveryStatusToColorConverter : IValueConverter
             {
                 DeliveryStatuses.Scheduled => new SolidColorBrush(Colors.CornflowerBlue),
                 DeliveryStatuses.Arrived  => new SolidColorBrush(Colors.Orange),
+                DeliveryStatuses.WaitingForPumps => new SolidColorBrush(Colors.Gold),
                 DeliveryStatuses.Completed => new SolidColorBrush(Colors.LimeGreen),
                 DeliveryStatuses.Failed => new SolidColorBrush(Colors.Red),
                 _ => new SolidColorBrush(Colors.Gray)
